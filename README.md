@@ -18,7 +18,7 @@ Abrir direto no Colab:
 ## Estrutura
 ```
 notebooks/trabalho_final_colab.ipynb   notebook Colab autocontido, executado, com todas as saídas
-artigo/                                artigo no template SBC (PDF e LaTeX)
+artigo/                                artigo no template SBC (PDF, Word e LaTeX)
 dados/series_nivel_horario.csv         séries horárias de nível (cm) e chuva (mm/h), 07/2022 a 09/2024
 dados/estacoes_info.csv                estações-alvo, vizinhas e pluviômetros
 resultados/                            métricas, erro por horizonte, curvas de treino, testes estatísticos
