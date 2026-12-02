@@ -1,0 +1,184 @@
+\documentclass[12pt]{article}
+
+\usepackage{sbc-template}
+\usepackage{graphicx,url}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{booktabs}
+\usepackage{enumitem}
+
+\renewcommand{\figurename}{Figura}
+\renewcommand{\tablename}{Tabela}
+\renewcommand{\refname}{Referências}
+\setlength{\textfloatsep}{10pt plus 2pt minus 2pt}
+\setlength{\floatsep}{8pt plus 2pt minus 2pt}
+\setlength{\intextsep}{8pt plus 2pt minus 2pt}
+\captionsetup{skip=4pt}
+\setlist{nosep,leftmargin=1.0cm}
+
+\sloppy
+
+\title{Previsão do nível d'água em rios do Rio Grande do Sul\\
+com redes neurais: o pré-processamento ajuda?}
+
+\author{Tallyson Izidio}
+
+\address{Programa de Pós-Graduação em Sistemas e Computação (PPgSC)\\Universidade Federal do Rio Grande do Norte (UFRN) -- Natal, RN -- Brasil}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+We forecast the water level of three rivers in Rio Grande do Sul (Brazil) for the next 24 hours, using the past level of each station, of neighbouring stations and rainfall. We compare ten models, from decision trees to recurrent, convolutional and Transformer networks, against the simple rule of repeating the last observed level. We also test whether two preprocessing techniques (STL decomposition and wavelet transform) improve the forecasts. The networks reduced the error by 11\% to 30\%, mostly for forecasts 3 to 12 hours ahead. Neither preprocessing technique brought a consistent gain. One day ahead, during the peak of the May 2024 flood, no model beat the simple rule.
+\end{abstract}
+
+\begin{resumo}
+Prevemos o nível d'água de três rios do Rio Grande do Sul para as próximas 24 horas, usando o nível passado da própria estação, de estações vizinhas e a chuva. Comparamos dez modelos, de árvores de decisão a redes recorrentes, convolucionais e Transformers, com a regra simples de repetir o último nível observado. Também testamos se duas técnicas de pré-processamento (decomposição STL e transformada wavelet) melhoram as previsões. As redes reduziram o erro de 11\% a 30\%, sobretudo nas previsões de 3 a 12 horas à frente. Nenhuma das técnicas de pré-processamento trouxe ganho consistente. Com um dia de antecedência, no pico da cheia de maio de 2024, nenhum modelo superou a regra simples.
+\end{resumo}
+
+\section{Introdução}
+
+As cheias de 2023 e 2024 no Rio Grande do Sul mostraram a importância de saber, com horas de antecedência, até onde um rio vai subir. Este trabalho prevê o nível d'água de uma estação de medição para cada uma das \textbf{próximas 24 horas}. É um problema de \textbf{regressão} (o alvo é um número, em cm), de \textbf{curto prazo} e com \textbf{vários passos à frente}; o modelo devolve as 24 horas de uma vez.
+
+O tempo é parte essencial do problema. A chuva cai, escoa até o rio e a onda de cheia desce de montante para jusante. Por isso, o nível daqui a algumas horas depende da chuva que já caiu e do que já passou pelas estações rio acima (\textbf{seta do tempo}). Para prever uma hora futura só se pode usar o que já foi medido (\textbf{causalidade estrita}). E a série tem \textbf{memória}: sobe rápido, desce devagar e cada hora é muito parecida com a anterior.
+
+Como a preparação dos dados pode pesar tanto quanto o modelo \cite{kong2025,wen2023}, perguntamos: \textbf{(P1)} as redes neurais erram menos que repetir o último valor e que os modelos de árvore? \textbf{(P2)} separar a série em componentes (STL e wavelet) melhora a previsão? \textbf{(P3)} como o erro cresce ao longo das 24 horas e na cheia de 2024? \textbf{(P4)} modelos recentes (DLinear e PatchTST) compensam o custo?
+
+\section{Dados e comportamento das séries}
+
+Usamos a base pública do IPH/UFRGS sobre as cheias de 2023 e 2024 \cite{iph2025}, com séries \textbf{horárias} de julho de 2022 a setembro de 2024 (\textbf{19.752 horas}). Os alvos são as três estações com menos falhas, cada uma numa bacia: rio da Prata, junto à barragem de uma pequena hidrelétrica (95,0\% das horas medidas); rio Uruguai, em Iraí (99,9\%); e rio do Peixe, em Tangará (99,0\%) (Figura~\ref{fig:series}).
+
+A série é \textbf{multivariada}: para cada alvo, o modelo recebe o nível da própria estação, o de até cinco estações vizinhas e a chuva de três pluviômetros da mesma bacia (7 a 9 variáveis). Vizinhas e chuva são \textbf{variáveis externas} conhecidas só até o momento da previsão; não usamos nada conhecido com antecedência (como previsão do tempo).
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.74\textwidth]{sbc_fig0_series.png}
+\caption{Nível das três estações e chuva média (barras azuis, eixo invertido). Laranja: validação; verde: teste.}
+\label{fig:series}
+\end{figure}
+
+A Tabela~\ref{tab:carac} resume o comportamento das séries no treino. A autocorrelação próxima de 1 confirma que cada hora é quase igual à anterior. Os testes de estacionariedade (ADF e KPSS) discordam, o que é típico de séries que alternam regimes (estiagem e cheia). O ciclo diário praticamente não existe; domina a tendência de subida e descida das cheias. A chuva leva de 5 a 10 horas para chegar ao nível, e no rio Uruguai a vizinha logo acima antecipa o alvo em 3 horas (correlação de 0,67). Por isso usamos 72 horas de passado e prevemos a \textbf{variação} do nível, e não o nível absoluto.
+
+\begin{table}[!htb]
+\centering
+\caption{Comportamento das séries no treino. Força: de 0 (ausente) a 1 (dominante).}
+\label{tab:carac}
+\footnotesize
+\begin{tabular}{lccc}
+\toprule
+ & Rio da Prata & Rio Uruguai & Rio do Peixe\\
+\midrule
+Variação máxima do nível (m) & 8,2 & 15,0 & 4,7\\
+Autocorrelação com 1 h / 24 h & 0,998 / 0,89 & 0,998 / 0,88 & 0,997 / 0,80\\
+Força do ciclo diário / da tendência & 0,00 / 0,96 & 0,10 / 0,93 & 0,00 / 0,85\\
+Atraso entre chuva e nível (h) & 5 & 10 & 9\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Metodologia}
+
+\textbf{Exemplos e divisão.} Cada exemplo é uma janela com as últimas 72 horas de todas as variáveis, e o alvo são as 24 horas seguintes. A divisão é \textbf{cronológica}: treino até dezembro de 2023 (com as cheias daquele ano), validação de janeiro a março de 2024 (para ajustar e parar o treino) e teste de abril a setembro de 2024, com a cheia de maio. São cerca de 67/11/22\%, para que a cheia mais extrema ficasse no teste.
+
+\textbf{Cuidados para não usar o futuro.} (i) A padronização usa média e desvio calculados só no treino. (ii) Falhas são preenchidas apenas repetindo o último valor, por até 6 horas; janelas ainda com falhas são descartadas. (iii) Leituras impossíveis, fora da faixa vista no treino, são removidas (233 valores, quase todos picos falsos de mais de 500~m numa vizinha). (iv) Uma janela só entra num período se as 96 horas (entrada e saída) estiverem dentro dele. (v) STL e wavelet são aplicados dentro de cada janela, só com as 72 horas de passado.
+
+\textbf{Pré-processamento (estudo de ablação).} Cada modelo foi treinado com três versões da entrada: \textbf{bruta} (só padronizada); \textbf{STL}, em que o nível do alvo é separado em tendência, ciclo diário e resíduo \cite{cleveland1990}; e \textbf{wavelet}, em que o nível é separado em uma parte lenta e três faixas de oscilações rápidas, a mais rápida concentrando o ruído do sensor \cite{percival2000}.
+
+\textbf{Modelos.} Árvore de Decisão e XGBoost \cite{chen2016}, que recebem a janela como tabela de valores atrasados; CNN-1D, com duas camadas de convolução; WaveNet \cite{oord2016}, com convoluções que só olham para trás e alcance que dobra a cada camada (1, 2, 4, \ldots, 32 horas); as recorrentes SimpleRNN \cite{elman1990}, LSTM \cite{hochreiter1997} e GRU \cite{cho2014}; o híbrido CNN-GRU, em que uma convolução resume a janela e uma GRU lê o resultado; e, como bônus, DLinear \cite{zeng2023} e PatchTST \cite{nie2023}. As referências mínimas são a \textbf{persistência} (repetir o último nível) e a \textbf{persistência sazonal} (repetir o nível de 24 horas antes). As redes usam PyTorch, Adam, erro quadrático e parada quando a validação não melhora por 10 épocas. Os hiperparâmetros vêm de busca em grade na validação do rio da Prata, e as sementes são fixas.
+
+\textbf{Medidas de erro.} No teste, em cm: \textbf{MAE} (erro médio absoluto), \textbf{RMSE} (pesa mais os erros grandes), \textbf{MASE} \cite{hyndman2006} (erro relativo ao de repetir a hora anterior) e \textbf{DTW} \cite{sakoe1978} (compara o formato das curvas, tolerando pequenos atrasos). Não usamos MAPE porque o nível parte de uma cota arbitrária (até 250~m), o que torna o erro percentual enganosamente pequeno. Medimos ainda o erro em cada hora à frente e na cheia, e usamos o teste de Diebold--Mariano \cite{diebold1995} para saber se dois modelos diferem de forma significativa.
+
+\section{Resultados e discussão}
+
+\begin{table}[!htb]
+\centering
+\caption{Erros no teste (cm), entrada bruta. Média: das três estações; Cheia: MAE de 29/04 a 15/06/2024. Custo: parâmetros e tempo de treino (s). Negrito: melhor da coluna.}
+\label{tab:geral}
+\footnotesize
+\setlength{\tabcolsep}{3.2pt}
+\begin{tabular}{l cc cc cc ccc cc}
+\toprule
+ & \multicolumn{2}{c}{Rio da Prata} & \multicolumn{2}{c}{Rio Uruguai} & \multicolumn{2}{c}{Rio do Peixe} & \multicolumn{3}{c}{Média} & \multicolumn{2}{c}{Custo}\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-7}\cmidrule(lr){8-10}\cmidrule(lr){11-12}
+Modelo & MAE & RMSE & MAE & RMSE & MAE & RMSE & MASE & DTW & Cheia & Parâm. & Tempo\\
+\midrule
+Persistência & 17{,}6 & 38{,}3 & 45{,}5 & 88{,}2 & 8{,}5 & 15{,}5 & 7{,}17 & 23{,}9 & 40{,}8 & -- & -- \\
+Persist. sazonal & 28{,}4 & 51{,}9 & 46{,}3 & 108{,}4 & 12{,}6 & 22{,}3 & 10{,}22 & 25{,}6 & 63{,}5 & -- & -- \\
+\midrule
+Árvore de Decisão & 18{,}8 & 37{,}9 & 44{,}3 & 90{,}2 & 7{,}2 & 13{,}3 & 7{,}23 & 20{,}4 & 43{,}4 & 168 & 2 \\
+XGBoost & 17{,}3 & 34{,}2 & 41{,}7 & 87{,}9 & 6{,}7 & 11{,}8 & 6{,}68 & 19{,}2 & 42{,}2 & 119 & 61 \\
+\midrule
+CNN-1D & 17{,}5 & 34{,}8 & 39{,}4 & 83{,}7 & 7{,}3 & 12{,}0 & 6{,}73 & 18{,}3 & 39{,}0 & 79k & 21 \\
+WaveNet & 16{,}5 & 31{,}9 & 37{,}5 & 83{,}3 & \textbf{6{,}1} & \textbf{10{,}6} & \textbf{6{,}25} & \textbf{16{,}9} & 39{,}5 & 155k & 159 \\
+SimpleRNN & 17{,}0 & 33{,}9 & 36{,}8 & 81{,}2 & 8{,}4 & 13{,}9 & 6{,}63 & 17{,}8 & \textbf{38{,}9} & 6k & 8 \\
+LSTM & 17{,}4 & 32{,}8 & 41{,}4 & 88{,}0 & 7{,}1 & 11{,}9 & 6{,}76 & 18{,}6 & 44{,}1 & 21k & 17 \\
+GRU & \textbf{16{,}1} & \textbf{31{,}8} & 38{,}3 & 85{,}6 & 7{,}1 & 12{,}2 & 6{,}32 & 17{,}3 & 41{,}1 & 5k & 21 \\
+CNN-GRU & 17{,}7 & 33{,}9 & 41{,}5 & 87{,}0 & 7{,}0 & 11{,}9 & 6{,}82 & 18{,}7 & 42{,}1 & 8k & 14 \\
+\midrule
+DLinear & 18{,}2 & 34{,}5 & \textbf{35{,}8} & \textbf{80{,}1} & 7{,}7 & 12{,}9 & 6{,}77 & 17{,}5 & 40{,}1 & 4k & 4 \\
+PatchTST & 18{,}4 & 35{,}0 & 39{,}5 & 85{,}5 & 6{,}3 & 10{,}9 & 6{,}80 & 18{,}0 & 40{,}2 & 184k & 196 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{P1 -- Comparação geral.} Quase todos os modelos erram menos que a persistência (Tabela~\ref{tab:geral}), mas o ganho muda muito entre os rios. O melhor modelo de cada estação reduziu o erro em 30\% no rio do Peixe (WaveNet com wavelet, de 8,5 para 6,0~cm), 21\% no rio Uruguai (DLinear, de 45,5 para 35,8~cm) e só 11\% no rio da Prata (WaveNet com wavelet, de 17,6 para 15,7~cm). O rio da Prata é o mais difícil porque a estação mede um reservatório, que varia com a operação da usina; lá, uma hora à frente, a persistência venceu todos os modelos. A WaveNet foi a rede mais regular (melhores MASE e DTW), e a GRU chegou perto com 30 vezes menos parâmetros. A persistência sazonal foi a pior, pois não há ciclo diário.
+
+\textbf{P3 -- Erro ao longo das 24 horas e cheia.} O erro cresce rápido nas primeiras horas (Figura~\ref{fig:horizonte}a): para a persistência, vai de 4,7~cm em 1 hora para 18,8~cm em 6 horas e 30,0~cm em 24 horas. As redes ganham mais entre 3 e 12 horas (a WaveNet erra 32\% menos em 3 horas e 21\% menos em 12 horas), mas em 24 horas a vantagem cai para 1 a 5\%. Isso é físico: vizinhas e chuva antecipam o alvo em até cerca de 12 horas, e sem previsão de chuva o passado não anuncia o dia seguinte. Na cheia do rio Uruguai (Figura~\ref{fig:horizonte}b), a previsão feita 6 horas antes acompanha a subida, mas a feita 24 horas antes chega um dia atrasada, como a persistência. Nesse rio, a persistência teve o menor erro durante a cheia; já no rio do Peixe a WaveNet reduziu esse erro de 11,4 para 6,6~cm.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.8\textwidth]{sbc_fig1_horizonte_cheia.png}
+\caption{(a) MAE para cada hora à frente, média das estações, entrada bruta. (b) Cheia de maio de 2024 no rio Uruguai: observado, previsões do DLinear feitas 6 e 24 horas antes e persistência de 24 horas (sem janelas válidas após 05/05, por falhas numa vizinha).}
+\label{fig:horizonte}
+\end{figure}
+
+\begin{table}[!htb]
+\centering
+\caption{Ablação: MAE médio (cm) com entrada bruta e variação com STL e wavelet (negativo é melhora). Mel.: estações com melhora. DM: casos significativos a favor/contra a técnica.}
+\label{tab:ablacao}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{l c ccc ccc}
+\toprule
+ & Bruto & \multicolumn{3}{c}{STL} & \multicolumn{3}{c}{Wavelet}\\
+\cmidrule(lr){3-5}\cmidrule(lr){6-8}
+Modelo & MAE & Var. (\%) & Mel. & DM & Var. (\%) & Mel. & DM\\
+\midrule
+Árv. de Decisão & 23{,}44 & $+$1{,}1 & 1/3 & 0/1 & $+$1{,}5 & 0/3 & 0/0 \\
+XGBoost & 21{,}88 & \textbf{$-$4{,}2} & 2/3 & 2/0 & \textbf{$-$3{,}6} & 3/3 & 1/0 \\
+CNN-1D & 21{,}43 & $+$1{,}0 & 1/3 & 0/0 & $+$2{,}0 & 1/3 & 0/0 \\
+WaveNet & 20{,}04 & $+$0{,}7 & 1/3 & 0/0 & \textbf{$-$1{,}4} & 2/3 & 0/0 \\
+SimpleRNN & 20{,}73 & $+$0{,}4 & 2/3 & 2/0 & \textbf{$-$2{,}1} & 2/3 & 1/0 \\
+LSTM & 21{,}96 & \textbf{$-$3{,}9} & 3/3 & 1/0 & \textbf{$-$1{,}2} & 2/3 & 0/0 \\
+GRU & 20{,}49 & $+$5{,}3 & 1/3 & 0/1 & $+$3{,}9 & 1/3 & 1/1 \\
+CNN-GRU & 22{,}08 & \textbf{$-$1{,}6} & 3/3 & 1/0 & \textbf{$-$3{,}9} & 3/3 & 0/0 \\
+DLinear & 20{,}57 & $+$2{,}4 & 0/3 & 0/1 & $+$1{,}5 & 1/3 & 0/1 \\
+PatchTST & 21{,}41 & $+$2{,}9 & 0/3 & 0/2 & $+$4{,}9 & 0/3 & 0/2 \\
+\midrule
+Total &  &  & 14/30 & 6/5 &  & 15/30 & 3/4 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{P2 -- Estudo de ablação.} Nenhuma das técnicas trouxe ganho consistente (Tabela~\ref{tab:ablacao}). As variações ficaram entre 4,2\% de melhora e 5,3\% de piora, e cada técnica melhorou cerca de metade das 30 combinações de modelo e estação, como se esperaria por acaso. No teste estatístico, a STL foi melhor em 6 casos e pior em 5, e a wavelet, melhor em 3 e pior em 4. Ganharam os modelos que não conseguem, sozinhos, olhar a série em várias escalas de tempo, como o XGBoost ($-$3,6\% com wavelet, nas três estações) e o CNN-GRU. Perderam o DLinear e o PatchTST, que já decompõem ou agrupam a série internamente. Como as séries são suaves e sem ciclo diário, decompor o próprio sinal traz pouca informação nova; o que ajuda são as vizinhas e a chuva, que chegam antes.
+
+\textbf{Curvas de aprendizado.} Em todas as redes, o erro de treino continua caindo enquanto o de validação estabiliza ou sobe já nas primeiras épocas (Figura~\ref{fig:aprendizado}). Isso indica \textbf{mudança no comportamento dos dados}: o treino tem as cheias de 2023 e a validação (verão de 2024) quase não tem eventos, o que tornou a parada antecipada decisiva.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.66\textwidth]{sbc_fig2_aprendizado.png}
+\caption{Curvas de aprendizado no rio da Prata (entrada bruta): erro de treino (azul) e de validação (vermelho). Pontilhado: época escolhida pela parada antecipada.}
+\label{fig:aprendizado}
+\end{figure}
+
+\textbf{P4 -- Modelos recentes (bônus).} Escolhemos o DLinear, que aposta num modelo linear com tendência separada \cite{zeng2023}, e o PatchTST, que divide a série em pedaços para um Transformer \cite{nie2023}. O DLinear (4 mil parâmetros, 4~s de treino) foi o melhor no rio Uruguai e uma hora à frente. O PatchTST (184 mil parâmetros, cerca de 200~s) foi o pior em 24 horas: com poucos milhares de exemplos e cheias raras, o custo 50 vezes maior não se pagou.
+
+\section{Conclusão}
+
+As redes erraram de 11\% a 30\% menos que a persistência (mais entre 3 e 12 horas), STL e wavelet não ajudaram de forma consistente e, um dia antes do pico da cheia do rio Uruguai, nenhum modelo superou a persistência: nessas séries, o que importa são as vizinhas e a chuva. \textbf{Limitações:} três estações, um período de teste, uma semente e poucas janelas válidas na cheia. \textbf{Próximos passos:} previsão de chuva como variável futura, vizinhas escolhidas pelo tempo de viagem da água \cite{kratzert2018}, tratamento de falhas sem descarte e modelos pré-treinados (TimesFM, Chronos). \textbf{Código (Colab):} \url{https://github.com/tallyson-izidio/nivel-dagua-dtsf}.
+
+\bibliographystyle{sbc}
+\bibliography{referencias}
+
+\end{document}

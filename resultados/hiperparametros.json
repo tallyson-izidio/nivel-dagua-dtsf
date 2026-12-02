@@ -1,0 +1,42 @@
+{
+ "\u00c1rvore de Decis\u00e3o": {
+  "max_depth": 10,
+  "min_samples_leaf": 20
+ },
+ "XGBoost": {
+  "max_depth": 4,
+  "learning_rate": 0.1
+ },
+ "CNN-1D": {
+  "oc": 64,
+  "lr": 0.003
+ },
+ "WaveNet": {
+  "oc": 64,
+  "lr": 0.003
+ },
+ "SimpleRNN": {
+  "oc": 64,
+  "lr": 0.003
+ },
+ "LSTM": {
+  "oc": 64,
+  "lr": 0.003
+ },
+ "GRU": {
+  "oc": 32,
+  "lr": 0.001
+ },
+ "CNN-GRU": {
+  "oc": 32,
+  "lr": 0.001
+ },
+ "DLinear": {
+  "oc": 0,
+  "lr": 0.003
+ },
+ "PatchTST": {
+  "oc": 64,
+  "lr": 0.003
+ }
+}
