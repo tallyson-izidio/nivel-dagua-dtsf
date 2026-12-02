@@ -1,6 +1,6 @@
 import re, sys, os
 os.chdir(os.path.dirname(os.path.abspath(__file__)))
-autor = sys.argv[1] if len(sys.argv) > 1 else "Tallyson Izidio"
+autor = sys.argv[1] if len(sys.argv) > 1 else "Tállyson Emanoel Roques Izidio"
 afil = sys.argv[2] if len(sys.argv) > 2 else "Programa de Pós-Graduação em Sistemas e Computação (PPgSC)\\\\Universidade Federal do Rio Grande do Norte (UFRN) -- Natal, RN -- Brasil"
 repo = sys.argv[3] if len(sys.argv) > 3 else "https://github.com/tallyson-izidio/nivel-dagua-dtsf"
 def com(s): return re.sub(r'(\d)\.(\d)', r'\1{,}\2', s)
